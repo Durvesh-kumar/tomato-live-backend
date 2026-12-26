@@ -26,6 +26,8 @@ jobs:
           cache: maven
 
       - name: Build & verify JAR
+        env:
+          SPRING_PROFILES_ACTIVE: test
         run: |
           chmod +x mvnw
              ./mvnw -B clean verify -Dspring.profiles.active=test
