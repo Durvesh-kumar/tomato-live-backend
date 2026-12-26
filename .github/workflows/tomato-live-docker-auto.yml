@@ -28,7 +28,7 @@ jobs:
       - name: Build & verify JAR
         run: |
           chmod +x mvnw
-            ./mvnw -B clean verify
+             ./mvnw -B clean verify -Dspring.profiles.active=test
 
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@v3
