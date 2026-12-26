@@ -26,7 +26,9 @@ jobs:
           cache: maven
 
       - name: Build & verify JAR
-        run: ./mvnw -B clean verify
+        run: |
+          chmod +x mvnw
+            ./mvnw -B clean verify
 
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@v3
