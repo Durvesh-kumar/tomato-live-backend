@@ -14,6 +14,8 @@ jobs:
   build-and-push:
     runs-on: ubuntu-latest
     environment: production
+    env:
+      DOCKER_IMAGE: ${{ secrets.DOCKER_IMAGE }}
 
     steps:
       - name: Checkout code
