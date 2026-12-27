@@ -16,3 +16,5 @@ public class TomatoLiveBackendApplication {
 	}
 
 }
+
+//python3 scripts/verify_r2_live.py http://localhost:8080

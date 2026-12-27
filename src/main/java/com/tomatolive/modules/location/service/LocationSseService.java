@@ -53,6 +53,7 @@ public class LocationSseService {
         try {
             emitter.send(SseEmitter.event()
                     .name("connected")
+                    .reconnectTime(3000L)
                     .data("Tracking stream opened for order: " + orderId));
 
             // Immediately replay the last cached location from CacheManager
@@ -64,10 +65,12 @@ public class LocationSseService {
                 } catch (IOException e) {
                     log.debug("Failed to send cached location for order {}: {}", orderId, e.getMessage());
                     removeEmitter(orderId, emitter);
+                    emitter.completeWithError(e);
                 }
             });
         } catch (IOException e) {
             removeEmitter(orderId, emitter);
+            emitter.completeWithError(e);
         }
 
         return emitter;

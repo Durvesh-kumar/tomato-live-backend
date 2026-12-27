@@ -27,6 +27,7 @@ import org.springframework.cache.annotation.CacheEvict;
 import org.springframework.cache.annotation.Cacheable;
 import org.springframework.cache.annotation.Caching;
 import org.springframework.dao.DataIntegrityViolationException;
+import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.security.access.AccessDeniedException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -41,11 +42,14 @@ import java.util.UUID;
 @RequiredArgsConstructor
 public class OrderServiceImpl implements OrderService {
 
+    private static final String RIDER_CAPACITY_PREFIX = "tomato:live:rider:active_orders:";
+
     private final OrderRepository orderRepository;
     private final ValidateUserStatus validateUserStatus;
     private final DispatchEventProducer dispatchEventProducer;
     private final PaymentRepository paymentRepository;
     private final CacheManager cacheManager;
+    private final StringRedisTemplate stringRedisTemplate;
 
     private void ensureActiveUser(UserPrincipal currentUser) {
         if (currentUser == null) {
@@ -98,6 +102,21 @@ public class OrderServiceImpl implements OrderService {
         if (order.getRiderId() != null) {
             Cache riderCache = cacheManager.getCache(RedisCacheConfig.CACHE_RIDER_ORDERS);
             if (riderCache != null) riderCache.evict(order.getRiderId());
+        }
+    }
+
+    private void releaseRiderCapacityIfNeeded(Order order, OrderStatus previousStatus, OrderStatus nextStatus) {
+        if (order.getRiderId() == null) {
+            return;
+        }
+        boolean wasActive = previousStatus == OrderStatus.READY || previousStatus == OrderStatus.PICKED_UP;
+        boolean nowTerminal = nextStatus == OrderStatus.DELIVERED || nextStatus == OrderStatus.CANCELLED;
+        if (wasActive && nowTerminal) {
+            String key = RIDER_CAPACITY_PREFIX + order.getRiderId();
+            Long val = stringRedisTemplate.opsForValue().decrement(key);
+            if (val != null && val < 0) {
+                stringRedisTemplate.opsForValue().set(key, "0");
+            }
         }
     }
 
@@ -255,7 +274,6 @@ public class OrderServiceImpl implements OrderService {
             );
         }
 
-        // M6: Only allow accepting an order after payment succeeds
         if (nextStatus == OrderStatus.ACCEPTED) {
             boolean paymentSucceeded = paymentRepository.findByOrderId(orderId)
                     .map(p -> p.getStatus() == PaymentStatus.SUCCESS)
@@ -271,6 +289,7 @@ public class OrderServiceImpl implements OrderService {
 
         order.setStatus(nextStatus);
         Order saved = orderRepository.save(order);
+        releaseRiderCapacityIfNeeded(saved, current, nextStatus);
 
         if (nextStatus == OrderStatus.READY) {
             dispatchEventProducer.publishOrderReady(new OrderReadyEvent(
@@ -305,22 +324,20 @@ public class OrderServiceImpl implements OrderService {
             );
         }
 
-        if (!order.getStatus().canTransitionTo(OrderStatus.CANCELLED)) {
+        OrderStatus previous = order.getStatus();
+        if (!previous.canTransitionTo(OrderStatus.CANCELLED)) {
             throw new ConflictException(
                     "INVALID_TRANSITION",
-                    "Order cannot be cancelled from status: " + order.getStatus()
+                    "Order cannot be cancelled from status: " + previous
             );
         }
 
         order.setStatus(OrderStatus.CANCELLED);
         Order saved = orderRepository.save(order);
+        releaseRiderCapacityIfNeeded(saved, previous, OrderStatus.CANCELLED);
         return OrderResponse.from(saved);
     }
 
-    /**
-     * Called by PaymentEventConsumer on Kafka payment SUCCESS event.
-     * Transitions order from PLACED -> ACCEPTED idempotently.
-     */
     @Override
     @Transactional
     public void markPaymentSucceeded(UUID orderId) {
@@ -338,10 +355,6 @@ public class OrderServiceImpl implements OrderService {
         }
     }
 
-    /**
-     * Called by PaymentEventConsumer on Kafka payment FAILED event.
-     * Leaves order unaccepted (or cancels if allowed by state machine) and evicts cache.
-     */
     @Override
     @Transactional
     public void markPaymentFailed(UUID orderId, String reason) {
@@ -352,10 +365,6 @@ public class OrderServiceImpl implements OrderService {
         evictOrderCaches(order);
     }
 
-    /**
-     * Called by PaymentEventConsumer on Kafka payment REFUNDED event.
-     * Logs refund and evicts cached order state so API reflects latest payment status.
-     */
     @Override
     @Transactional
     public void markPaymentRefunded(UUID orderId, String reason) {
