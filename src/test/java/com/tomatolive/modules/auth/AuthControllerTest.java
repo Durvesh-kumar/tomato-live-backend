@@ -72,7 +72,6 @@ class AuthControllerTest {
                 "Durvesh",
                 "durvesh@example.com",
                 AuthProvider.LOCAL,
-                Role.CUSTOMER,
                 "Pass@123"
         );
         RegisterResponse response = new RegisterResponse(
@@ -96,7 +95,6 @@ class AuthControllerTest {
                 "Durvesh",
                 "durvesh@example.com",
                 AuthProvider.LOCAL,
-                Role.CUSTOMER,
                 "Pass@123"
         );
 

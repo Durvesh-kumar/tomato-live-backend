@@ -65,7 +65,6 @@ class RegistrationServiceImplTest {
                 "Durvesh",
                 "durvesh@example.com",
                 AuthProvider.LOCAL,
-                Role.CUSTOMER,
                 "Pass@123"
         );
 
@@ -97,7 +96,6 @@ class RegistrationServiceImplTest {
                 "Durvesh",
                 "durvesh@example.com",
                 AuthProvider.LOCAL,
-                Role.CUSTOMER,
                 "Pass@123"
         );
 

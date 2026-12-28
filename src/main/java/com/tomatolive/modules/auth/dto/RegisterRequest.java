@@ -1,7 +1,6 @@
 package com.tomatolive.modules.auth.dto;
 
 import com.tomatolive.modules.auth.enums.AuthProvider;
-import com.tomatolive.modules.auth.enums.Role;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotNull;
 import jakarta.validation.constraints.Pattern;

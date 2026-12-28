@@ -1,6 +1,8 @@
 package com.tomatolive.modules.dispatch;
 
+import com.tomatolive.common.config.RedisCacheConfig;
 import com.tomatolive.common.exception.ConflictException;
+import com.tomatolive.common.exception.ResourceNotFoundException;
 import com.tomatolive.modules.dispatch.dto.AcceptOfferResponse;
 import com.tomatolive.modules.dispatch.dto.RiderOffersResponse;
 import com.tomatolive.modules.dispatch.service.RiderLocationRedisService;
@@ -12,9 +14,9 @@ import com.tomatolive.modules.rider.entity.RiderOffer;
 import com.tomatolive.modules.rider.enums.OfferStatus;
 import com.tomatolive.modules.rider.repository.RiderOfferRepository;
 import org.junit.jupiter.api.BeforeEach;
-import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.springframework.cache.Cache;
@@ -29,15 +31,9 @@ import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
 
-import static org.assertj.core.api.Assertions.assertThat;
-import static org.assertj.core.api.Assertions.assertThatThrownBy;
-import static org.mockito.ArgumentMatchers.any;
-import static org.mockito.ArgumentMatchers.anyMap;
-import static org.mockito.ArgumentMatchers.anyString;
-import static org.mockito.ArgumentMatchers.eq;
-import static org.mockito.Mockito.lenient;
-import static org.mockito.Mockito.verify;
-import static org.mockito.Mockito.when;
+import static org.junit.jupiter.api.Assertions.*;
+import static org.mockito.ArgumentMatchers.*;
+import static org.mockito.Mockito.*;
 
 @ExtendWith(MockitoExtension.class)
 class DispatchServiceImplTest {
@@ -48,31 +44,61 @@ class DispatchServiceImplTest {
     @Mock private StringRedisTemplate stringRedisTemplate;
     @Mock private ValueOperations<String, String> valueOperations;
     @Mock private CacheManager cacheManager;
-    @Mock private Cache cache;
+    @Mock private Cache riderOrdersCache;
+    @Mock private Cache ordersCache;
+    @Mock private Cache orderStatusCache;
     @Mock private KafkaTemplate<String, Object> kafkaTemplate;
 
+    @InjectMocks
     private DispatchServiceImpl dispatchService;
+
+    private UUID orderId;
+    private UUID riderId;
+    private UUID offerId;
 
     @BeforeEach
     void setUp() {
-        dispatchService = new DispatchServiceImpl(
-                riderOfferRepository,
-                orderRepository,
-                riderLocationRedisService,
-                stringRedisTemplate,
-                cacheManager,
-                kafkaTemplate
-        );
+        orderId = UUID.randomUUID();
+        riderId = UUID.randomUUID();
+        offerId = UUID.randomUUID();
+
         lenient().when(stringRedisTemplate.opsForValue()).thenReturn(valueOperations);
-        lenient().when(cacheManager.getCache(anyString())).thenReturn(cache);
+        lenient().when(cacheManager.getCache(RedisCacheConfig.CACHE_RIDER_ORDERS)).thenReturn(riderOrdersCache);
+        lenient().when(cacheManager.getCache(RedisCacheConfig.CACHE_ORDERS)).thenReturn(ordersCache);
+        lenient().when(cacheManager.getCache(RedisCacheConfig.CACHE_ORDER_STATUS)).thenReturn(orderStatusCache);
     }
 
     @Test
-    @DisplayName("createOfferForNextRider creates 30s PENDING offer for nearest eligible rider")
-    void createOfferForNextRider_creates30sOffer() {
-        UUID orderId = UUID.randomUUID();
-        UUID riderId = UUID.randomUUID();
-        Order order = Order.builder().id(orderId).status(OrderStatus.READY).riderId(null).build();
+    void createOfferForNextRider_skipsWhenOrderNotReady() {
+        Order order = Order.builder()
+                .status(OrderStatus.PLACED)
+                .riderId(null)
+                .build();
+        order.setId(orderId);
+
+        when(orderRepository.findById(orderId)).thenReturn(Optional.of(order));
+
+        dispatchService.createOfferForNextRider(orderId, List.of(riderId));
+
+        verify(riderOfferRepository, never()).saveAndFlush(any());
+        verify(kafkaTemplate, never()).send(anyString(), anyString(), any());
+    }
+
+    @Test
+    void createOfferForNextRider_createsOfferForFirstEligibleOnlineRider() {
+        Order order = Order.builder()
+                .status(OrderStatus.READY)
+                .riderId(null)
+                .build();
+        order.setId(orderId);
+
+        RiderOffer saved = RiderOffer.builder()
+                .orderId(orderId)
+                .riderId(riderId)
+                .status(OfferStatus.PENDING)
+                .expiresAt(Instant.now().plusSeconds(30))
+                .build();
+        saved.setId(offerId);
 
         when(orderRepository.findById(orderId)).thenReturn(Optional.of(order));
         when(riderLocationRedisService.isRiderOnline(riderId)).thenReturn(true);
@@ -83,96 +109,145 @@ class DispatchServiceImplTest {
                 eq(Duration.ofSeconds(30))
         )).thenReturn(true);
         when(riderOfferRepository.existsByOrderIdAndRiderIdAndStatusAndDeletedFalse(
-                orderId, riderId, OfferStatus.PENDING))
-                .thenReturn(false);
-
-        RiderOffer saved = RiderOffer.builder()
-                .id(UUID.randomUUID())
-                .orderId(orderId)
-                .riderId(riderId)
-                .status(OfferStatus.PENDING)
-                .expiresAt(Instant.now().plusSeconds(30))
-                .build();
+                orderId, riderId, OfferStatus.PENDING)).thenReturn(false);
         when(riderOfferRepository.saveAndFlush(any(RiderOffer.class))).thenReturn(saved);
 
         dispatchService.createOfferForNextRider(orderId, List.of(riderId));
 
-        verify(riderOfferRepository).saveAndFlush(any(RiderOffer.class));
-        verify(cache).evict("pending:" + riderId);
+        verify(riderOrdersCache).evict("pending:" + riderId);
         verify(kafkaTemplate).send(eq("dispatch-events"), eq(orderId.toString()), anyMap());
     }
 
     @Test
-    @DisplayName("getPendingOffers returns cached response or queries DB on miss")
-    void getPendingOffers_queriesDbOnCacheMiss() {
-        UUID riderId = UUID.randomUUID();
-        UUID offerId = UUID.randomUUID();
-        UUID orderId = UUID.randomUUID();
+    void getPendingOffers_returnsCachedResponseWhenPresent() {
+        RiderOffersResponse cached = new RiderOffersResponse(List.of());
+        when(riderOrdersCache.get("pending:" + riderId, RiderOffersResponse.class)).thenReturn(cached);
 
-        when(cache.get("pending:" + riderId, RiderOffersResponse.class)).thenReturn(null);
-        when(riderOfferRepository.findByRiderIdAndStatusAndExpiresAtAfterAndDeletedFalse(
-                eq(riderId), eq(OfferStatus.PENDING), any(Instant.class)))
-                .thenReturn(List.of(RiderOffer.builder().id(offerId).orderId(orderId).build()));
+        RiderOffersResponse result = dispatchService.getPendingOffers(riderId);
 
-        RiderOffersResponse response = dispatchService.getPendingOffers(riderId);
-
-        assertThat(response.offers()).hasSize(1);
-        assertThat(response.offers().get(0).offerId()).isEqualTo(offerId);
-        assertThat(response.offers().get(0).orderId()).isEqualTo(orderId);
-        verify(cache).put(eq("pending:" + riderId), eq(response));
+        assertSame(cached, result);
+        verifyNoInteractions(riderOfferRepository);
     }
 
     @Test
-    @DisplayName("acceptOffer rejects expired offer after 30s with 409 Conflict")
-    void acceptOffer_expiredOffer_throwsConflict() {
-        UUID riderId = UUID.randomUUID();
-        UUID offerId = UUID.randomUUID();
-        RiderOffer expiredOffer = RiderOffer.builder()
-                .id(offerId)
+    void acceptOffer_throwsConflictWhenExpiredAndEvictsCache() {
+        RiderOffer offer = RiderOffer.builder()
+                .orderId(orderId)
                 .riderId(riderId)
-                .orderId(UUID.randomUUID())
                 .status(OfferStatus.PENDING)
                 .expiresAt(Instant.now().minusSeconds(5))
                 .build();
+        offer.setId(offerId);
 
         when(riderOfferRepository.findByIdAndRiderIdAndDeletedFalse(offerId, riderId))
-                .thenReturn(Optional.of(expiredOffer));
+                .thenReturn(Optional.of(offer));
 
-        assertThatThrownBy(() -> dispatchService.acceptOffer(riderId, offerId))
-                .isInstanceOf(ConflictException.class)
-                .hasMessageContaining("expired");
+        ConflictException ex = assertThrows(
+                ConflictException.class,
+                () -> dispatchService.acceptOffer(riderId, offerId)
+        );
 
-        assertThat(expiredOffer.getStatus()).isEqualTo(OfferStatus.EXPIRED);
-        verify(riderOfferRepository).save(expiredOffer);
+        assertEquals("OFFER_EXPIRED", ex.getCode());
+        assertEquals(OfferStatus.EXPIRED, offer.getStatus());
+        verify(riderOfferRepository).save(offer);
+        verify(riderOrdersCache).evict("pending:" + riderId);
     }
 
     @Test
-    @DisplayName("acceptOffer atomically assigns order and expires competing offers")
-    void acceptOffer_validOffer_assignsAtomically() {
-        UUID riderId = UUID.randomUUID();
-        UUID offerId = UUID.randomUUID();
-        UUID orderId = UUID.randomUUID();
+    void acceptOffer_throwsConflictWhenLockNotAcquired() {
         RiderOffer offer = RiderOffer.builder()
-                .id(offerId)
-                .riderId(riderId)
                 .orderId(orderId)
+                .riderId(riderId)
                 .status(OfferStatus.PENDING)
                 .expiresAt(Instant.now().plusSeconds(20))
                 .build();
+        offer.setId(offerId);
+
+        when(riderOfferRepository.findByIdAndRiderIdAndDeletedFalse(offerId, riderId))
+                .thenReturn(Optional.of(offer));
+        when(riderLocationRedisService.tryLockOrderForAccept(orderId, riderId)).thenReturn(false);
+
+        ConflictException ex = assertThrows(
+                ConflictException.class,
+                () -> dispatchService.acceptOffer(riderId, offerId)
+        );
+
+        assertEquals("ORDER_LOCKED", ex.getCode());
+        verify(orderRepository, never()).assignRiderIfSearching(any(), any(), any(), any());
+    }
+
+    @Test
+    void acceptOffer_rollsBackCapacityAndReleasesLockWhenOrderAlreadyAssigned() {
+        RiderOffer offer = RiderOffer.builder()
+                .orderId(orderId)
+                .riderId(riderId)
+                .status(OfferStatus.PENDING)
+                .expiresAt(Instant.now().plusSeconds(20))
+                .build();
+        offer.setId(offerId);
+
+        String capacityKey = "tomato:live:rider:active_orders:" + riderId;
 
         when(riderOfferRepository.findByIdAndRiderIdAndDeletedFalse(offerId, riderId))
                 .thenReturn(Optional.of(offer));
         when(riderLocationRedisService.tryLockOrderForAccept(orderId, riderId)).thenReturn(true);
-        when(valueOperations.increment("tomato:live:rider:active_orders:" + riderId)).thenReturn(1L);
-        // Fixed: matches DispatchServiceImpl passing (OrderStatus.READY, OrderStatus.READY)
-        when(orderRepository.assignRiderIfSearching(orderId, riderId, OrderStatus.READY, OrderStatus.READY))
-                .thenReturn(1);
+        when(valueOperations.increment(capacityKey)).thenReturn(1L);
+        when(orderRepository.assignRiderIfSearching(
+                orderId, riderId, OrderStatus.READY, OrderStatus.READY)).thenReturn(0);
+
+        ConflictException ex = assertThrows(
+                ConflictException.class,
+                () -> dispatchService.acceptOffer(riderId, offerId)
+        );
+
+        assertEquals("ORDER_ALREADY_ASSIGNED", ex.getCode());
+        verify(valueOperations).decrement(capacityKey);
+        verify(riderLocationRedisService).releaseOrderLock(orderId, riderId);
+    }
+
+    @Test
+    void acceptOffer_succeedsAndEvictsCaches() {
+        RiderOffer offer = RiderOffer.builder()
+                .orderId(orderId)
+                .riderId(riderId)
+                .status(OfferStatus.PENDING)
+                .expiresAt(Instant.now().plusSeconds(20))
+                .build();
+        offer.setId(offerId);
+
+        String capacityKey = "tomato:live:rider:active_orders:" + riderId;
+
+        when(riderOfferRepository.findByIdAndRiderIdAndDeletedFalse(offerId, riderId))
+                .thenReturn(Optional.of(offer));
+        when(riderLocationRedisService.tryLockOrderForAccept(orderId, riderId)).thenReturn(true);
+        when(valueOperations.increment(capacityKey)).thenReturn(1L);
+        when(orderRepository.assignRiderIfSearching(
+                orderId, riderId, OrderStatus.READY, OrderStatus.READY)).thenReturn(1);
 
         AcceptOfferResponse response = dispatchService.acceptOffer(riderId, offerId);
 
-        assertThat(response.status()).isEqualTo("ACCEPTED");
-        assertThat(response.orderId()).isEqualTo(orderId);
+        assertEquals(offerId, response.offerId());
+        assertEquals(orderId, response.orderId());
+        assertEquals(riderId, response.riderId());
+        assertEquals("ACCEPTED", response.status());
+        assertEquals(OfferStatus.ACCEPTED, offer.getStatus());
+
         verify(riderOfferRepository).expireOtherOffersForOrder(orderId, offerId);
+        verify(riderOrdersCache).evict("pending:" + riderId);
+        verify(ordersCache).evict(orderId.toString());
+        verify(orderStatusCache).evict(orderId.toString());
+        verify(kafkaTemplate).send(eq("dispatch-events"), eq(orderId.toString()), anyMap());
         verify(riderLocationRedisService).releaseOrderLock(orderId, riderId);
+    }
+
+    @Test
+    void acceptOffer_throwsNotFoundWhenMissing() {
+        when(riderOfferRepository.findByIdAndRiderIdAndDeletedFalse(offerId, riderId))
+                .thenReturn(Optional.empty());
+
+        assertThrows(
+                ResourceNotFoundException.class,
+                () -> dispatchService.acceptOffer(riderId, offerId)
+        );
     }
 }
