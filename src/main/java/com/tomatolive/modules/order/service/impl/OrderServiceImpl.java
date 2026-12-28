@@ -53,7 +53,9 @@ public class OrderServiceImpl implements OrderService {
 
     private void ensureActiveUser(UserPrincipal currentUser) {
         if (currentUser == null) {
-            throw new ForbiddenException("ACCESS_DENIED", "Authentication required");
+            throw new ForbiddenException(
+                    "ACCESS_DENIED",
+                    "Authentication required");
         }
         UserStatus status = currentUser.getStatus();
         validateUserStatus.validateUserStatusPurpose(status, OtpPurpose.LOGIN);
@@ -167,7 +169,7 @@ public class OrderServiceImpl implements OrderService {
 
     @Override
     @Transactional(readOnly = true)
-    @Cacheable(value = RedisCacheConfig.CACHE_ORDERS, key = "#orderId", unless = "#result == null")
+//    @Cacheable(value = RedisCacheConfig.CACHE_ORDERS, key = "#orderId", unless = "#result == null")
     public OrderResponse getOrderById(UUID orderId, UserPrincipal currentUser) {
         ensureActiveUser(currentUser);
         Order order = orderRepository.findById(orderId)
@@ -206,7 +208,7 @@ public class OrderServiceImpl implements OrderService {
 
     @Override
     @Transactional(readOnly = true)
-    @Cacheable(value = RedisCacheConfig.CACHE_ORDER_STATUS, key = "#orderId", unless = "#result == null")
+//    @Cacheable(value = RedisCacheConfig.CACHE_ORDER_STATUS, key = "#orderId", unless = "#result == null")
     public OrderStatus getOrderStatus(UUID orderId, UserPrincipal currentUser) {
         ensureActiveUser(currentUser);
         Order order = orderRepository.findById(orderId)

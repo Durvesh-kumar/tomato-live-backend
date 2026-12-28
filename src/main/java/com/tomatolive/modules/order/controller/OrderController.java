@@ -1,6 +1,7 @@
 package com.tomatolive.modules.order.controller;
 
 import com.tomatolive.common.dto.GlobalApiResponse;
+import com.tomatolive.common.exception.ForbiddenException;
 import com.tomatolive.modules.order.dto.CreateOrderRequest;
 import com.tomatolive.modules.order.dto.OrderResponse;
 import com.tomatolive.modules.order.dto.UpdateOrderStatusRequest;

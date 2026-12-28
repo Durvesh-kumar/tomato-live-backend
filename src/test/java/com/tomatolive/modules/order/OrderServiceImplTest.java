@@ -17,7 +17,6 @@ import com.tomatolive.modules.order.enums.OrderStatus;
 import com.tomatolive.modules.order.repository.OrderRepository;
 import com.tomatolive.modules.order.service.impl.OrderServiceImpl;
 import com.tomatolive.modules.payment.repository.PaymentRepository;
-import static org.junit.jupiter.api.Assertions.assertThrows;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -26,6 +25,10 @@ import org.mockito.ArgumentCaptor;
 import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
+import org.springframework.cache.Cache;
+import org.springframework.cache.CacheManager;
+import org.springframework.data.redis.core.StringRedisTemplate;
+import org.springframework.data.redis.core.ValueOperations;
 
 import java.math.BigDecimal;
 import java.util.List;
@@ -34,8 +37,15 @@ import java.util.UUID;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.mockito.ArgumentMatchers.any;
-import static org.mockito.Mockito.*;
+import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.Mockito.lenient;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.times;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
+import static org.mockito.Mockito.when;
 
 @ExtendWith(MockitoExtension.class)
 class OrderServiceImplTest {
@@ -51,6 +61,19 @@ class OrderServiceImplTest {
 
     @Mock
     private PaymentRepository paymentRepository;
+
+    // Added missing mocks required by OrderServiceImpl
+    @Mock
+    private CacheManager cacheManager;
+
+    @Mock
+    private Cache cache;
+
+    @Mock
+    private StringRedisTemplate stringRedisTemplate;
+
+    @Mock
+    private ValueOperations<String, String> valueOperations;
 
     @InjectMocks
     private OrderServiceImpl orderService;
@@ -95,6 +118,11 @@ class OrderServiceImplTest {
 
         lenient().doNothing().when(validateUserStatus)
                 .validateUserStatusPurpose(UserStatus.ACTIVE, OtpPurpose.LOGIN);
+
+        // Stub Redis and CacheManager safely to prevent NullPointerException in releaseRiderCapacityIfNeeded
+        lenient().when(stringRedisTemplate.opsForValue()).thenReturn(valueOperations);
+        lenient().when(valueOperations.decrement(anyString())).thenReturn(0L);
+        lenient().when(cacheManager.getCache(anyString())).thenReturn(cache);
     }
 
     private CreateOrderRequest buildCreateRequest() {
@@ -237,6 +265,7 @@ class OrderServiceImplTest {
 
         OrderResponse delivered = orderService.updateOrderStatus(orderId, OrderStatus.DELIVERED, rider);
         assertThat(delivered.getStatus()).isEqualTo(OrderStatus.DELIVERED);
+        verify(valueOperations).decrement("tomato:live:rider:active_orders:" + riderId);
     }
 
     @Test
