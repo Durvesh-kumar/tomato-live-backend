@@ -1,4 +1,4 @@
-package com.tomatolive.comman;
+package com.tomatolive.comman.filter;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.datatype.jsr310.JavaTimeModule;
@@ -12,7 +12,6 @@ import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.data.redis.core.ValueOperations;
-import org.springframework.data.redis.core.types.Expiration;
 import org.springframework.mock.web.MockHttpServletRequest;
 import org.springframework.mock.web.MockHttpServletResponse;
 
@@ -21,7 +20,13 @@ import java.time.Duration;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
-import static org.mockito.Mockito.*;
+import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.lenient;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.times;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
+import static org.mockito.Mockito.when;
 
 @ExtendWith(MockitoExtension.class)
 class RateLimitFilterTest {
@@ -99,7 +104,8 @@ class RateLimitFilterTest {
 
         rateLimitFilter.doFilter(request, response, filterChain);
 
-        verify(redisTemplate, never()).expire(anyString(), (Expiration) any());
+        // Fixed: match expire(String, Duration) overload instead of Expiration
+        verify(redisTemplate, never()).expire(anyString(), any(Duration.class));
         verify(filterChain).doFilter(request, response);
         assertThat(response.getHeader("X-RateLimit-Remaining")).isEqualTo("1");
     }
