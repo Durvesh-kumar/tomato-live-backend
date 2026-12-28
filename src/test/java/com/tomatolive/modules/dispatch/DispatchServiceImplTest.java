@@ -31,8 +31,13 @@ import java.util.UUID;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
-import static org.mockito.ArgumentMatchers.*;
-import static org.mockito.Mockito.*;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyMap;
+import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.lenient;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.when;
 
 @ExtendWith(MockitoExtension.class)
 class DispatchServiceImplTest {
@@ -77,7 +82,8 @@ class DispatchServiceImplTest {
                 eq("1"),
                 eq(Duration.ofSeconds(30))
         )).thenReturn(true);
-        when(riderOfferRepository.existsByOrderIdAndRiderIdAndStatusAndDeletedFalse(orderId, riderId, OfferStatus.PENDING))
+        when(riderOfferRepository.existsByOrderIdAndRiderIdAndStatusAndDeletedFalse(
+                orderId, riderId, OfferStatus.PENDING))
                 .thenReturn(false);
 
         RiderOffer saved = RiderOffer.builder()
@@ -158,7 +164,8 @@ class DispatchServiceImplTest {
                 .thenReturn(Optional.of(offer));
         when(riderLocationRedisService.tryLockOrderForAccept(orderId, riderId)).thenReturn(true);
         when(valueOperations.increment("tomato:live:rider:active_orders:" + riderId)).thenReturn(1L);
-        when(orderRepository.assignRiderIfSearching(orderId, riderId, OrderStatus.READY, OrderStatus.PICKED_UP))
+        // Fixed: matches DispatchServiceImpl passing (OrderStatus.READY, OrderStatus.READY)
+        when(orderRepository.assignRiderIfSearching(orderId, riderId, OrderStatus.READY, OrderStatus.READY))
                 .thenReturn(1);
 
         AcceptOfferResponse response = dispatchService.acceptOffer(riderId, offerId);

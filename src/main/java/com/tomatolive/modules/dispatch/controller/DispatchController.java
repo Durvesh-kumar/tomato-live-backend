@@ -1,6 +1,8 @@
 package com.tomatolive.modules.dispatch.controller;
 
 import com.tomatolive.common.dto.GlobalApiResponse;
+import com.tomatolive.common.exception.ForbiddenException;
+import com.tomatolive.common.security.UserPrincipal;
 import com.tomatolive.modules.dispatch.dto.AcceptOfferResponse;
 import com.tomatolive.modules.dispatch.dto.RiderLocationUpdateRequest;
 import com.tomatolive.modules.dispatch.dto.RiderOffersResponse;
@@ -20,6 +22,7 @@ import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
 import org.springframework.http.ResponseEntity;
+import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.web.bind.annotation.*;
 
 import java.util.List;
@@ -59,8 +62,10 @@ public class DispatchController {
     public ResponseEntity<GlobalApiResponse<Void>> updateLocation(
             @Parameter(description = "Unique identifier of the rider.", required = true)
             @PathVariable("id") UUID riderId,
-            @Valid @RequestBody RiderLocationUpdateRequest request
+            @Valid @RequestBody RiderLocationUpdateRequest request,
+            @AuthenticationPrincipal UserPrincipal currentUser
     ) {
+        ensureRiderOwnership(riderId, currentUser);
         riderLocationRedisService.updateRiderLocation(riderId, request.lat(), request.lng());
 
         List<Order> rederOrders = orderRepository.findByRiderIdOrderByCreatedAtDesc(riderId);
@@ -89,8 +94,10 @@ public class DispatchController {
     @GetMapping("/{id}/offers")
     public ResponseEntity<RiderOffersResponse> getRiderOffers(
             @Parameter(description = "Unique identifier of the rider.", required = true)
-            @PathVariable("id") UUID riderId
+            @PathVariable("id") UUID riderId,
+            @AuthenticationPrincipal UserPrincipal currentUser
     ) {
+        ensureRiderOwnership(riderId, currentUser);
         return ResponseEntity.ok(dispatchService.getPendingOffers(riderId));
     }
 
@@ -118,11 +125,29 @@ public class DispatchController {
             @Parameter(description = "Unique identifier of the rider.", required = true)
             @PathVariable("id") UUID riderId,
             @Parameter(description = "Unique identifier of the dispatch offer.", required = true)
-            @PathVariable("offerId") UUID offerId
+            @PathVariable("offerId") UUID offerId,
+            @AuthenticationPrincipal UserPrincipal currentUser
     ) {
+        ensureRiderOwnership(riderId, currentUser);
         AcceptOfferResponse response = dispatchService.acceptOffer(riderId, offerId);
         return ResponseEntity.ok(
                 GlobalApiResponse.success(200, "Order accepted and assigned successfully", response)
         );
+    }
+
+    private void ensureRiderOwnership(UUID pathRiderId, UserPrincipal currentUser){
+        if(currentUser == null){
+            throw new ForbiddenException(
+                    "ACCESS_DENIED",
+                    "Authentication required"
+            );
+        }
+
+        if (!currentUser.isPrivileged() && !pathRiderId.equals(currentUser.getId())){
+            throw new ForbiddenException(
+                    "ACCESS_DENIED",
+                    "You can only access or modify your own rider data"
+            );
+        }
     }
 }
