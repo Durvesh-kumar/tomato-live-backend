@@ -65,7 +65,6 @@ public class RegistrationServiceImpl implements RegistrationService {
             if (request.name() != null && !request.name().isBlank()) {
                 existingUser.setName(request.name().trim());
             }
-            existingUser.setRole(request.role());
 
             return mapToResponse(existingUser);
         }
@@ -83,7 +82,6 @@ public class RegistrationServiceImpl implements RegistrationService {
         User user = User.builder()
                 .name(request.name())
                 .passwordHash(encodedPassword)
-                .role(request.role())
                 .build();
 
         if ("EMAIL".equalsIgnoreCase(identifierType)) {
