@@ -46,5 +46,5 @@ ENTRYPOINT ["sh", "-c", "exec java $JAVA_OPTS -jar /app/app.jar"]
 # docker build --no-cache -t durvesh502/tomato-live-backend:latest .
 # docker tag tomato-live-backend:latest durvesh502/tomato-live-backend:latest
 # docker push durvesh502/tomato-live-backend:latest
-docker run -d -p 8080:8080 --name tomato-live-api durvesh502/tomato-live-backend:r2-live
-docker logs -f tomato-live-api
+# docker run -d -p 8080:8080 --name tomato-live-api durvesh502/tomato-live-backend:latest
+# docker logs -f tomato-live-api
