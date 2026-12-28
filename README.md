@@ -67,7 +67,7 @@ flowchart TD
     V -- Yes --> U["Load user, set SecurityContext"]
     U --> Z{"Route public or authenticated?"}
     Z -- No --> X["403"]
-    Z -- Yes --> RL["RateLimitFilter: 1000 per 60 s"]
+    Z -- Yes --> RL["RateLimitFilter: 100 per 60 s"]
     RL --> M["PreAuthorize role check, then controller"]
 ```
 
@@ -207,7 +207,7 @@ Swagger UI: `/swagger-ui.html`; OpenAPI: `/v3/api-docs`.
 
 | Method & URL | Headers / body | Success | Errors | Side effects |
 |---|---|---|---|---|
-| `POST /api/auth/register` | `name`, `identifier` (email or Indian mobile), `authProvider`, `role`, `password` | 201 `GAR<RegisterResponse>` | 400, 403, 409 | DB: user `INACTIVE`. Redis: OTP, cooldown, counter. Kafka: notification |
+| `POST /api/auth/register` | `name`, `identifier` (email or Indian mobile), `authProvider`, `password` | 201 `GAR<RegisterResponse>` | 400, 403, 409 | DB: user `INACTIVE`. Redis: OTP, cooldown, counter. Kafka: notification |
 | `POST /api/auth/send-otp` | `identifier`, `purpose` (`LOGIN`, `REGISTRATION`, `PASSWORD_RESET`, `ORDER_DELIVERY`) | 200 `GAR<RegisterResponse>` | 400, 403, 409 | Redis OTP keys. Kafka: notification |
 | `POST /api/auth/login` | `loginType` (`PASSWORD` or `OTP`), `identifier`, `secret`; optional `X-Device-Info` | 200 `GAR<LoginResponse>` | 400, 403, 409 (wrong password or type) | Redis: refresh token, device, version. OTP login activates the user |
 | `POST /api/auth/refresh` | `X-Refresh-Token` | 200 `GAR<RefreshTokenResponse>` | 400 missing, 401 revoked, 500 expired or malformed | Rotates stored refresh token |

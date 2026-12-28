@@ -16,9 +16,6 @@ public record RegisterRequest(
         @NotNull(message = "Auth provider is required")
         AuthProvider authProvider,
 
-        @NotNull(message = "User Role is required")
-        Role role,
-
         @NotBlank(message = "Password is required!")
         @Pattern(
                 regexp = "^(?=.*[a-z])(?=.*[A-Z])(?=.*\\d)(?=.*[@$!%*?&])[A-Za-z\\d@$!%*?&]{6,}$",
